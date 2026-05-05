@@ -1,0 +1,115 @@
+OID,Label,Plate,Confidence,VideoTime,Direction
+0,motorcycle,60-AA981.30,0.93,0:00:00,Unknown
+1,motorcycle,6037,0.86,0:00:00,Unknown
+2,motorcycle,60-87595.72,0.97,0:00:00,Unknown
+2,motorcycle,60-B7595.72,0.96,0:00:00,Right
+0,motorcycle,60-AA981.30,0.93,0:00:00,Unknown
+1,motorcycle,6037,0.86,0:00:00,Unknown
+2,motorcycle,60-87595.72,0.97,0:00:00,Unknown
+2,motorcycle,60-B7595.72,0.96,0:00:00,Right
+1,motorcycle,6087,0.71,0:00:00,Right
+1,motorcycle,60.87,0.68,0:00:00,Right
+1,motorcycle,5187,0.69,0:00:00,Right
+1,motorcycle,6L87,0.87,0:00:01,Right
+0,motorcycle,6O-AA981.30,0.87,0:00:01,Left
+2,motorcycle,60.87595.72,0.94,0:00:03,Left
+1,motorcycle,6U37,0.63,0:00:03,Left
+0,motorcycle,50-AA981.30,0.94,0:00:03,Left
+36,motorcycle,KNOWN,0.99,0:00:03,Stationary
+1,motorcycle,ST37,0.93,0:00:03,Left
+1,motorcycle,60.37,0.67,0:00:03,Left
+1,motorcycle,97,0.78,0:00:03,Left
+1,motorcycle,51.87,0.77,0:00:03,Left
+1,motorcycle,5037,0.90,0:00:03,Left
+1,motorcycle,5I97,0.96,0:00:03,Right
+1,motorcycle,51187,0.77,0:00:03,Right
+1,motorcycle,587,0.85,0:00:03,Left
+0,motorcycle,S0-1A981.30,0.66,0:00:04,Left
+1,motorcycle,60,0.78,0:00:04,Left
+0,motorcycle,30,0.97,0:00:04,Left
+1,motorcycle,687,0.77,0:00:04,Left
+1,motorcycle,60.81,0.82,0:00:04,Right
+0,motorcycle,60-B7 7351.5,0.90,0:00:04,Left
+43,person,NION,0.64,0:00:04,Stationary
+42,motorcycle,735.15,0.86,0:00:05,Left
+42,motorcycle,60-B7 735.15,0.86,0:00:05,Left
+42,motorcycle,60-97 7351.5,0.96,0:00:05,Up
+21,motorcycle,80917,0.75,0:00:06,Left
+2,motorcycle,50-87595.72,0.82,0:00:06,Up
+50,motorcycle,60.87416.86,0.94,0:00:06,Unknown
+2,motorcycle,60-67595.72,0.98,0:00:06,Up
+52,motorcycle,60-87116.86,0.93,0:00:06,Unknown
+50,motorcycle,60-87416.86,0.91,0:00:06,Left
+54,person,60-67595.74,0.94,0:00:06,Unknown
+42,motorcycle,C873515,0.93,0:00:06,Up
+42,motorcycle,38735.15,0.95,0:00:07,Left
+53,motorcycle,60-8741686,0.67,0:00:07,Left
+2,motorcycle,60-17595.72,0.88,0:00:07,Left
+42,motorcycle,60-07 735.15,0.87,0:00:07,Up
+42,motorcycle,F007735.15,0.74,0:00:07,Left
+53,motorcycle,60-8741636,0.79,0:00:07,Down
+57,person,87-59 572,0.98,0:00:07,Unknown
+56,motorcycle,50-877355,0.81,0:00:07,Left
+50,motorcycle,60-87416.36,0.95,0:00:07,Left
+50,motorcycle,60-Y91373,0.96,0:00:07,Left
+2,motorcycle,60-27595.72,0.93,0:00:07,Left
+63,motorcycle,735.,1.00,0:00:07,Unknown
+53,motorcycle,50-8741636,0.87,0:00:07,Left
+2,motorcycle,60-117595.72,0.90,0:00:07,Up
+50,motorcycle,60-V91373,0.94,0:00:07,Left
+53,motorcycle,13-87HDE,0.58,0:00:08,Left
+53,motorcycle,1J-87416D6,0.73,0:00:08,Left
+53,motorcycle,13-8741EDT,0.85,0:00:08,Left
+0,motorcycle,60-AA981.30,0.93,0:00:00,Unknown
+0,motorcycle,60-AA981.30,0.93,0:00:00,Unknown
+1,motorcycle,6037,0.86,0:00:00,Unknown
+2,motorcycle,60-87595.72,0.97,0:00:00,Unknown
+1,motorcycle,6087,0.80,0:00:00,Right
+1,motorcycle,60.87,0.87,0:00:01,Right
+0,motorcycle,6O-AA981.30,0.90,0:00:01,Left
+1,motorcycle,6L87,0.72,0:00:02,Left
+2,motorcycle,60.87595.72,0.93,0:00:03,Left
+0,motorcycle,50-AA981.30,0.95,0:00:03,Left
+1,motorcycle,6U37,0.93,0:00:03,Left
+1,motorcycle,ST37,0.67,0:00:03,Left
+1,motorcycle,60.37,0.78,0:00:03,Left
+1,motorcycle,97,0.77,0:00:03,Left
+0,motorcycle,30,0.88,0:00:03,Left
+1,motorcycle,51.87,0.92,0:00:03,Left
+1,motorcycle,5037,0.96,0:00:03,Right
+1,motorcycle,6C87,0.92,0:00:03,Right
+0,motorcycle,60-B7 7351.5,0.95,0:00:04,Left
+42,motorcycle,735.15,0.86,0:00:05,Left
+42,motorcycle,60-B7 735.15,0.86,0:00:05,Left
+42,motorcycle,60-97 7351.5,0.96,0:00:05,Up
+21,motorcycle,80917,0.75,0:00:06,Left
+2,motorcycle,50-87595.72,0.80,0:00:06,Up
+2,motorcycle,60-07595.72,0.82,0:00:06,Up
+50,motorcycle,60.87416.86,0.94,0:00:06,Unknown
+2,motorcycle,60-67595.72,0.98,0:00:06,Up
+52,motorcycle,60-87416.86,0.92,0:00:06,Unknown
+53,motorcycle,60.87116.86,0.96,0:00:06,Unknown
+53,motorcycle,60-8741686,0.93,0:00:06,Left
+42,motorcycle,60-07 7351.5,0.86,0:00:06,Up
+42,motorcycle,C873515,0.95,0:00:07,Left
+42,motorcycle,38735.15,0.89,0:00:07,Up
+2,motorcycle,60-17595.72,0.90,0:00:07,Left
+42,motorcycle,60-07 735.15,0.74,0:00:07,Left
+56,motorcycle,50-877355,0.81,0:00:07,Left
+53,motorcycle,60-87416.36,0.96,0:00:07,Left
+2,motorcycle,60-7595.72,0.94,0:00:07,Left
+50,motorcycle,60-Y931373,0.94,0:00:07,Left
+61,motorcycle,60-V91373,0.90,0:00:07,Unknown
+63,motorcycle,735.,1.00,0:00:07,Unknown
+50,motorcycle,60-Y91373,0.92,0:00:07,Left
+2,motorcycle,60-27595.72,0.85,0:00:07,Left
+53,motorcycle,50-8741636,0.87,0:00:07,Left
+0,motorcycle,60-AA 981.30,0.92,0:00:00,Unknown
+1,motorcycle,60-37,0.84,0:00:00,Unknown
+2,motorcycle,60-B7 595.72,0.98,0:00:00,Unknown
+1,motorcycle,6037,0.85,0:00:00,Stationary
+1,motorcycle,6087,0.71,0:00:00,Right
+1,motorcycle,60.87,0.68,0:00:00,Right
+1,motorcycle,5187,0.69,0:00:00,Right
+1,motorcycle,6L87,0.87,0:00:01,Right
+0,motorcycle,6O-AA981.30,0.91,0:00:01,Left

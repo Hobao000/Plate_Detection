@@ -1,0 +1,27 @@
+# 1. Loại bỏ các thư mục môi trường ảo và thư viện (BẮT BUỘC)
+venv/
+.venv/
+env/
+bin/
+lib/
+include/
+
+# 2. Loại bỏ các file rác của Python và hệ thống
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.DS_Store
+.vscode/
+.idea/
+
+# 3. Loại bỏ các file dữ liệu tạm hoặc kết quả (Nếu muốn)
+# *.csv  <-- Bỏ comment nếu bạn không muốn đẩy các file .csv lên
+
+# 4. QUẢN LÝ FILE MODEL (.pt)
+# Mặc định Git sẽ theo dõi các file .pt trừ khi bạn ghi đè ở đây.
+# Tuy nhiên, để an toàn, ta có thể viết rõ:
+!*.pt
+
+# Lưu ý: Nếu file .pt của bạn > 100MB, GitHub sẽ chặn khi push.
+# Lúc đó bạn phải dùng Git LFS.

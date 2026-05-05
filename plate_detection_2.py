@@ -1,0 +1,513 @@
+import cv2, re
+import numpy as np
+from ultralytics import YOLO
+import easyocr
+from collections import deque
+import csv
+import datetime
+
+# --- Config ---
+VIDEO_PATH = "highway.mkv"
+VEHICLE_MODEL = "yolov8n.pt"
+PLATE_MODEL   = "license_plate_detector.pt"
+MAX_HISTORY   = 20
+DIST_THRESHOLD = 80
+DIR_THRESHOLD  = 5
+ZOOM_SCALE = 2.0
+ZOOM_MAX_WIDTH_RATIO = 0.33
+CSV_PATH = "detections.csv"   # <-- file CSV output
+
+# --- Khởi tạo EasyOCR ---
+reader = easyocr.Reader(['en', 'vi'], gpu=True)
+
+# --- Simple Centroid Tracker ---
+class CentroidTracker:
+    def __init__(self, maxDisappeared=40):
+        self.nextID = 0
+        self.objects = dict()
+        self.disappeared = dict()
+        self.hist = dict()
+        self.labels = dict()
+        self.maxDisappeared = maxDisappeared
+
+    def register(self, centroid, label=None):
+        self.objects[self.nextID] = centroid
+        self.disappeared[self.nextID] = 0
+        self.hist[self.nextID] = deque(maxlen=MAX_HISTORY)
+        self.hist[self.nextID].append(centroid)
+        self.labels[self.nextID] = label  # 🔹 lưu label của xe
+        self.nextID += 1
+
+    def deregister(self, objectID):
+        del self.objects[objectID]
+        del self.disappeared[objectID]
+        del self.hist[objectID]
+        del self.labels[objectID]
+
+    def update(self, rects, labels):
+        # --- Nếu không có detection: dự đoán tiếp & giữ ID sống ---
+        if len(rects) == 0:
+            for oid in list(self.objects.keys()):
+                hist = list(self.hist.get(oid, []))
+                if len(hist) >= 2:
+                    (x1, y1), (x2, y2) = hist[-2], hist[-1]
+                    dx, dy = (x2 - x1), (y2 - y1)
+                    # Dự đoán vị trí tiếp theo với giảm tốc
+                    self.objects[oid] = (x2 + 0.8 * dx, y2 + 0.8 * dy)
+                self.disappeared[oid] += 1
+                if self.disappeared[oid] > self.maxDisappeared:
+                    self.deregister(oid)
+            return self.objects
+
+        inputCentroids = np.array(rects)
+        inputLabels = list(labels)
+
+        # --- Nếu chưa có object nào đang theo dõi ---
+        if len(self.objects) == 0:
+            for c, lbl in zip(inputCentroids, inputLabels):
+                self.register(tuple(c), lbl)
+            return self.objects
+
+        objectIDs = list(self.objects.keys())
+        objectCentroids = np.array([self.objects[i] for i in objectIDs])
+
+        # --- Dự đoán vị trí tiếp theo (motion smoothing + adaptive) ---
+        predictedCentroids = []
+        for oid in objectIDs:
+            hist = list(self.hist.get(oid, []))
+            if len(hist) >= 2:
+                (x1, y1), (x2, y2) = hist[-2], hist[-1]
+                dx, dy = (x2 - x1), (y2 - y1)
+                speed = np.hypot(dx, dy)
+                # 🔹 Tăng dự đoán khi xe chạy nhanh
+                alpha = 0.6 + min(speed / 25.0, 0.4)
+                predicted = (x2 + alpha * dx, y2 + alpha * dy)
+            else:
+                predicted = self.objects[oid]
+            predictedCentroids.append(predicted)
+        objectCentroids = np.array(predictedCentroids)
+
+        # --- Matching dựa trên khoảng cách động ---
+        D = np.linalg.norm(objectCentroids[:, None] - inputCentroids[None, :], axis=2)
+        rows = D.min(axis=1).argsort()
+        cols = D.argmin(axis=1)[rows]
+
+        assignedCols = set()
+        for r, c in zip(rows, cols):
+            if c in assignedCols:
+                continue
+
+            oid = objectIDs[r]
+            hist_len = len(self.hist.get(oid, []))
+            # 🔹 Ngưỡng động: càng theo dõi lâu, cho phép sai số càng lớn
+            dynamic_thresh = DIST_THRESHOLD * (1 + 0.5 * min(hist_len, 10) / 10)
+            if D[r, c] > dynamic_thresh:
+                continue
+
+            # --- Cập nhật vị trí, nhãn, lịch sử ---
+            self.objects[oid] = tuple(inputCentroids[c])
+            self.disappeared[oid] = 0
+            self.hist[oid].append(tuple(inputCentroids[c]))
+            self.labels[oid] = inputLabels[c]
+            assignedCols.add(c)
+
+        # --- Detection mới chưa khớp → tạo ID mới ---
+        for i in range(len(inputCentroids)):
+            if i not in assignedCols:
+                self.register(tuple(inputCentroids[i]), inputLabels[i])
+
+        return self.objects
+
+
+# --- Estimate direction ---
+def estimate_direction(centroid_history):
+    if len(centroid_history) < 2:
+        return "stationary"  # nếu mới xuất hiện
+    old = np.array(centroid_history[0])
+    new = np.array(centroid_history[-1])
+    dx, dy = new - old
+    if abs(dx) < DIR_THRESHOLD and abs(dy) < DIR_THRESHOLD:
+        return "stationary"
+    if abs(dx) > abs(dy):
+        return "right" if dx > 0 else "left"
+    else:
+        return "down" if dy > 0 else "up"
+
+def non_max_suppression_fast(boxes, scores, iou_threshold=0.4):
+    if len(boxes) == 0:
+        return []
+    boxes = np.array(boxes)
+    scores = np.array(scores)
+
+    x1 = boxes[:,0]
+    y1 = boxes[:,1]
+    x2 = boxes[:,2]
+    y2 = boxes[:,3]
+
+    areas = (x2 - x1 + 1) * (y2 - y1 + 1)
+    order = scores.argsort()[::-1]
+
+    keep = []
+    while order.size > 0:
+        i = order[0]
+        keep.append(i)
+
+        xx1 = np.maximum(x1[i], x1[order[1:]])
+        yy1 = np.maximum(y1[i], y1[order[1:]])
+        xx2 = np.minimum(x2[i], x2[order[1:]])
+        yy2 = np.minimum(y2[i], y2[order[1:]])
+
+        w = np.maximum(0.0, xx2 - xx1 + 1)
+        h = np.maximum(0.0, yy2 - yy1 + 1)
+        inter = w * h
+        iou = inter / (areas[i] + areas[order[1:]] - inter)
+
+        inds = np.where(iou <= iou_threshold)[0]
+        order = order[inds + 1]
+
+    return keep
+
+# --- Preprocessing cho OCR ---
+def unsharp_mask(image, kernel_size=(5,5), sigma=1.0, amount=1.0, threshold=0):
+    blurred = cv2.GaussianBlur(image, kernel_size, sigma)
+    sharpened = cv2.addWeighted(image, 1 + amount, blurred, -amount, 0)
+    if threshold > 0:
+        low_contrast_mask = np.absolute(image - blurred) < threshold
+        np.copyto(sharpened, image, where=low_contrast_mask)
+    return sharpened
+
+def deskew(image):
+    import math
+    gray = image if len(image.shape) == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape[:2]
+    if h == 0 or w == 0:
+        return image
+
+    # Tìm biên để ước lượng hướng
+    edges = cv2.Canny(gray, 50, 150, apertureSize=3)
+    lines = cv2.HoughLines(edges, 1, np.pi / 180, 80)
+    if lines is None or len(lines) == 0:
+        return image
+
+    angles = []
+    for line in lines[:50]:
+        rho, theta = line[0]
+        angle = (theta * 180 / np.pi) - 90
+        # chỉ lấy các góc có vẻ nằm ngang
+        if -45 < angle < 45:
+            angles.append(angle)
+
+    if not angles:
+        return image
+
+    median_angle = np.median(angles)
+
+    # Nếu góc nhỏ (dưới 10°) => không xoay (vì biển gần như ngang)
+    if abs(median_angle) < 10:
+        return image
+
+    # Nếu góc gần đứng (90°) => bỏ qua, tránh dựng đứng biển
+    if abs(abs(median_angle) - 90) < 20:
+        return image
+
+    # Xoay nhẹ về hướng ngang
+    M = cv2.getRotationMatrix2D((w // 2, h // 2), median_angle, 1.0)
+    rotated = cv2.warpAffine(gray, M, (w, h),
+                             flags=cv2.INTER_CUBIC,
+                             borderMode=cv2.BORDER_REPLICATE)
+    return rotated
+
+def preprocess_plate_for_ocr(plate_bgr, scale=2.0,
+                              use_color_denoise=True,
+                              apply_clahe=True,
+                              apply_unsharp=True,
+                              do_threshold=True):
+    h, w = plate_bgr.shape[:2]
+    if h == 0 or w == 0: return plate_bgr
+    new_w, new_h = int(w * scale), int(h * scale)
+    plate = cv2.resize(plate_bgr, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+
+    if use_color_denoise:
+        plate = cv2.fastNlMeansDenoisingColored(plate, None, h=10, hColor=10,
+                                                templateWindowSize=7, searchWindowSize=21)
+    else:
+        plate = cv2.bilateralFilter(plate, 9, 75, 75)
+
+    gray = cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY)
+    if apply_clahe:
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+        gray = clahe.apply(gray)
+    if apply_unsharp:
+        gray = unsharp_mask(gray, (5,5), 1.0, 1.0)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3,3))
+    gray = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, kernel, iterations=1)
+
+    if do_threshold:
+        thr = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                    cv2.THRESH_BINARY, 15, 8)
+        if np.mean(thr) > 10: bin_img = thr
+        else: _, bin_img = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    else:
+        bin_img = gray
+
+    final = deskew(bin_img)
+    final_rgb = cv2.cvtColor(final, cv2.COLOR_GRAY2RGB)
+    return final_rgb
+
+# --- Load models ---
+vehicle_model = YOLO(VEHICLE_MODEL)
+plate_model   = YOLO(PLATE_MODEL)
+
+cap = cv2.VideoCapture(VIDEO_PATH)
+fps = int(cap.get(cv2.CAP_PROP_FPS)) if cap.get(cv2.CAP_PROP_FPS) > 0 else 30
+frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+tracker = CentroidTracker()
+count = 0
+
+# --- Mở file CSV ---
+csv_file = open(CSV_PATH, mode='w', newline='', encoding='utf-8')
+csv_writer = csv.writer(csv_file)
+csv_writer.writerow(["vehicle_type", "plate_number", "timestamp", "direction"])
+
+# set to keep track of which tracked objects we've already logged (to avoid duplicates)
+logged_ids = set()
+# bộ nhớ ổn định biển số để tránh "nhảy"
+plate_memory = {}  # {objectID: {"plate": text, "conf": conf, "count": 0}}
+PLATE_REGEX = r"[0-9]{2}[A-Z]-[0-9]{3,4}\.?[0-9]{0,2}"
+
+print(f"[INFO] Xuất detections vào file CSV: {CSV_PATH}")
+
+try:
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        count += 1
+
+        # lấy thời gian hiện tại của frame (ms -> to string)
+        ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+        ts = datetime.timedelta(milliseconds=int(ms))
+        # format như HH:MM:SS.mmm
+        total_seconds = ts.total_seconds()
+        hrs = int(total_seconds // 3600)
+        mins = int((total_seconds % 3600) // 60)
+        secs = total_seconds % 60
+        timestamp_str = f"{hrs:02d}:{mins:02d}:{secs:06.3f}"
+
+        step = max(1, fps // 20)
+        if count % step != 0:
+            continue
+
+        # --- 1. Detect vehicles ---
+        # mapping class index -> label (tuỳ model của bạn)
+        cls_map = {2: 'car', 3: 'motorbike', 5: 'bus', 7: 'truck'}
+        results = vehicle_model(frame, conf=0.35)
+        detections = []
+        for r in results:
+            boxes = []
+            scores = []
+            classes = []
+            for box in r.boxes:
+                x1,y1,x2,y2 = map(int, box.xyxy[0].tolist())
+                cls = int(box.cls[0]); conf = float(box.conf[0])
+                boxes.append([x1,y1,x2,y2])
+                scores.append(conf)
+                classes.append(cls)
+            keep = non_max_suppression_fast(boxes, scores, iou_threshold=0.4)
+            for i in keep:
+                x1,y1,x2,y2 = boxes[i]
+                detections.append((x1,y1,x2,y2,classes[i],scores[i]))
+
+        rect_centers = []
+        current_labels = []
+
+        for (x1, y1, x2, y2, cls, conf) in detections:
+            # --- Tính tâm ban đầu ---
+            cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
+            w, h = x2 - x1, y2 - y1
+
+            # --- Adaptive Shadow Compensation (tự phát hiện hướng bóng) ---
+            roi = frame[y1:y2, x1:x2]
+            if roi.size > 0:
+                hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+                v = hsv[:, :, 2]  # kênh độ sáng
+
+                # Làm mượt giảm nhiễu
+                v_blur = cv2.GaussianBlur(v, (3, 3), 0)
+
+                # Chia box theo chiều dọc (trên / giữa / dưới)
+                thirds_v = np.array_split(v_blur, 3, axis=0)
+                mean_top, mean_mid, mean_bot = [np.mean(t) for t in thirds_v]
+
+                # Chia box theo chiều ngang (trái / giữa / phải)
+                thirds_h = np.array_split(v_blur, 3, axis=1)
+                mean_left, mean_mid_h, mean_right = [np.mean(x) for x in thirds_h]
+
+                # --- Phát hiện bóng theo hướng ---
+                # bóng dưới (hướng lên)
+                if mean_bot < 0.8 * mean_mid:
+                    cy -= int(0.15 * h)
+                # bóng trên (hướng xuống)
+                elif mean_top < 0.8 * mean_mid:
+                    cy += int(0.15 * h)
+                # bóng bên trái
+                elif mean_left < 0.8 * mean_mid_h:
+                    cx += int(0.15 * w)
+                # bóng bên phải
+                elif mean_right < 0.8 * mean_mid_h:
+                    cx -= int(0.15 * w)
+
+            # --- Lưu tâm & nhãn ---
+            rect_centers.append((cx, cy))
+            label_name = cls_map.get(cls, "veh")
+            current_labels.append(label_name)
+
+            # --- Vẽ khung xe & nhãn ---
+            color = (0, 255, 0)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            cv2.putText(frame, f"{label_name} {conf:.2f}", (x1, y1 - 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+
+        # Cập nhật tracker với danh sách tọa độ và nhãn tương ứng
+        objects = tracker.update(rect_centers, current_labels)
+
+        best_plate = None
+        frame_h, frame_w = frame.shape[:2]
+
+        # helper: tìm objectID gần nhất theo tâm xe
+        def find_nearest_object(cx, cy, objects):
+            if len(objects) == 0: return None
+            min_d = float('inf'); min_id = None
+            for oid, cent in objects.items():
+                d = np.linalg.norm(np.array(cent) - np.array((cx,cy)))
+                if d < min_d:
+                    min_d = d; min_id = oid
+            return min_id
+
+
+        # --- 2. Detect plate + EasyOCR + Ghi CSV ---
+        for (x1, y1, x2, y2, cls, conf) in detections:
+            label = cls_map.get(cls, 'veh')
+            vehicle_crop = frame[y1:y2, x1:x2]
+            if vehicle_crop.size == 0:
+                continue
+
+            plate_results = plate_model(vehicle_crop, conf=0.5)
+            for pr in plate_results:
+                for pbox in pr.boxes:
+                    px1, py1, px2, py2 = map(int, pbox.xyxy[0].tolist())
+                    gx1, gy1 = x1 + px1, y1 + py1
+                    gx2, gy2 = x1 + px2, y1 + py2
+                    gx1, gy1 = max(0, gx1), max(0, gy1)
+                    gx2, gy2 = min(frame_w, gx2), min(frame_h, gy2)
+                    if gx2 <= gx1 or gy2 <= gy1:
+                        continue
+
+                    plate_crop = frame[gy1:gy2, gx1:gx2]
+                    if plate_crop.size == 0:
+                        continue
+
+                    # --- Tiền xử lý OCR ---
+                    plate_processed = preprocess_plate_for_ocr(plate_crop, scale=3.0)
+
+                    # --- DEBUG hiển thị raw + processed ---
+                    try:
+                        cv2.imshow("debug_plate_raw", plate_crop)
+                        display_proc = plate_processed if len(plate_processed.shape) == 3 else cv2.cvtColor(
+                            plate_processed, cv2.COLOR_GRAY2BGR)
+                        cv2.imshow("debug_plate_processed", display_proc)
+                    except Exception as e:
+                        print("DEBUG show processed error:", e)
+
+                    # --- OCR ---
+                    ocr_result = reader.readtext(np.array(plate_processed))
+                    # gộp text OCR
+                    ocr_text = "".join([t[1] for t in ocr_result]) if ocr_result else ""
+                    # lọc ký tự hợp lệ: 0-9, A-Z, ".", "-"
+                    plate_text = re.sub(r"[^0-9A-Z\.\-]", "", ocr_text.upper())
+                    # nếu OCR ra rỗng thì đánh UNKNOWN
+                    if not plate_text:
+                        plate_text = "UNKNOWN"
+
+                    # tìm objectID gần nhất theo tâm xe
+                    oid = find_nearest_object((x1 + x2) // 2, (y1 + y2) // 2, objects)
+                    oid_for_csv = oid if oid is not None else -1
+
+                    # Cập nhật bộ nhớ biển số để ổn định
+                    if oid_for_csv not in plate_memory:
+                        plate_memory[oid_for_csv] = {"plate": plate_text, "count": 1}
+                    else:
+                        if plate_memory[oid_for_csv]["plate"] == plate_text:
+                            plate_memory[oid_for_csv]["count"] += 1
+                        else:
+                            plate_memory[oid_for_csv] = {"plate": plate_text, "count": 1}
+
+                    # Lấy biển ổn định nếu count >= 2
+                    stable_plate = plate_memory[oid_for_csv]["plate"] if plate_memory[oid_for_csv][
+                                                                             "count"] >= 2 else plate_text
+
+                    key = (oid_for_csv, stable_plate)
+                    if key not in logged_ids:
+                        if oid_for_csv != -1 and oid_for_csv in tracker.hist:
+                            cent_hist = list(tracker.hist.get(oid_for_csv, []))
+                            direction = estimate_direction(cent_hist)  # luôn tính direction
+                        else:
+                            direction = "stationary"  # nếu chưa có centroid history thì tạm cho stationary
+
+                        csv_writer.writerow([label, stable_plate, timestamp_str, direction])
+                        csv_file.flush()
+                        logged_ids.add(key)
+                        print(f"[CSV LOG] oid={oid_for_csv} | {label} | {stable_plate} | {timestamp_str} | {direction}")
+
+                    # --- Vẽ khung biển số ---
+                    cv2.rectangle(frame, (gx1, gy1), (gx2, gy2), (255, 0, 0), 2)
+                    cv2.putText(frame, stable_plate, (gx1, gy1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+
+        cv2.waitKey(1)
+        # --- 3. Ghi CSV ngay sau OCR với biển số ổn định ---
+        # Sau khi OCR xong, bên trong for pbox in pr.boxes:
+        if oid is not None:
+            # Cập nhật bộ nhớ biển số
+            if oid not in plate_memory:
+                plate_memory[oid] = {"plate": plate_text, "count": 1}
+            else:
+                if plate_memory[oid]["plate"] == plate_text:
+                    plate_memory[oid]["count"] += 1
+                else:
+                    plate_memory[oid] = {"plate": plate_text, "count": 1}
+
+            # Lấy biển ổn định
+            stable_plate = plate_text
+            if plate_memory[oid]["count"] >= 2:
+                stable_plate = plate_memory[oid]["plate"]
+
+            # Regex chặt
+            if re.fullmatch(r"[0-9]{2}[A-Z]-[0-9]{3,4}(\.?[0-9]{0,2})?", stable_plate):
+                key = (oid, stable_plate)
+                if key not in logged_ids:
+                    direction = estimate_direction(list(tracker.hist[oid]))
+                    csv_writer.writerow([label, stable_plate, timestamp_str, direction])
+                    csv_file.flush()
+                    logged_ids.add(key)
+                    print(f"[CSV LOG] {label} | {stable_plate} | {timestamp_str} | {direction}")
+
+        # --- 4. Hiển thị (tuỳ chọn) ---
+        max_width = 1280
+        h, w = frame.shape[:2]
+        if w > max_width:
+            scale = max_width / w
+            frame_resized = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        else:
+            frame_resized = frame
+
+        cv2.imshow('output', frame_resized)
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            break
+
+finally:
+    cap.release()
+    csv_file.close()
+    cv2.destroyAllWindows()
+    print(f"[INFO] CSV đã lưu: {CSV_PATH}")
